@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { makeGlassMaterial } from './glass-material';
+import { FloorProjection } from './floor';
 
 /** World-space width of the layer stack; height follows the image aspect. */
 export const STACK_WIDTH = 10;
@@ -7,12 +10,14 @@ const CAMERA_FOV = 35;
 const BACKGROUND = 0x131313;
 
 export interface LayerInput {
-  /** Flat vector geometry for the layer (see makeLayerGeometry). */
+  /** Vector geometry for the layer (see makeLayerGeometry). */
   geometry: THREE.BufferGeometry;
   colorHex: string;
   /** Back of the stack first. */
   stackPosition: number;
 }
+
+type LayerMaterial = THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
 
 /**
  * Owns the Three.js renderer, camera, controls and the stack of layer planes.
@@ -25,10 +30,12 @@ export class LayerStackScene {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private planes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
+  private planes: THREE.Mesh<THREE.BufferGeometry, LayerMaterial>[] = [];
   private stackHeight = STACK_WIDTH;
   private spacing: number;
   private alphaHash = false;
+  private glass = true;
+  private floor = new FloorProjection();
   private frameHandle = 0;
 
   constructor(canvas: HTMLCanvasElement, spacing = 0.4) {
@@ -40,6 +47,16 @@ export class LayerStackScene {
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
+
+    // Soft indoor environment for reflections; keeps front-on colour legible via the lights.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x2a2f3a, 1.15));
+    const key = new THREE.DirectionalLight(0xffffff, 1.1);
+    key.position.set(-0.6, 0.8, -1); // behind and above the stack
+    this.scene.add(key);
+    this.scene.add(this.floor.mesh);
 
     const animate = () => {
       this.frameHandle = requestAnimationFrame(animate);
@@ -60,18 +77,32 @@ export class LayerStackScene {
 
     this.stackHeight = STACK_WIDTH / aspect;
     for (const layer of layers) {
-      const material = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(layer.colorHex),
-        side: THREE.DoubleSide,
-      });
+      const material: LayerMaterial = this.glass
+        ? makeGlassMaterial(layer.colorHex)
+        : new THREE.MeshBasicMaterial({
+            color: new THREE.Color(layer.colorHex),
+            side: THREE.DoubleSide,
+          });
       const plane = new THREE.Mesh(layer.geometry, material);
       plane.renderOrder = layer.stackPosition; // back renders first
       this.scene.add(plane);
       this.planes.push(plane);
     }
+    this.floor.setVisible(this.glass);
     this.applyTransparencyMode();
     this.layoutPlanes();
     this.resetCamera();
+  }
+
+  setGlass(on: boolean): void {
+    this.glass = on;
+    this.floor.setVisible(on);
+  }
+
+  /** Attach the blurred composite pool beneath the stack (see FloorProjection). */
+  setFloorProjection(texture: THREE.Texture): void {
+    this.floor.setProjection(texture, STACK_WIDTH, this.stackHeight);
+    this.floor.setVisible(this.glass);
   }
 
   setSpacing(spacing: number): void {
@@ -107,6 +138,8 @@ export class LayerStackScene {
   dispose(): void {
     cancelAnimationFrame(this.frameHandle);
     this.setLayers([], 1);
+    this.floor.dispose();
+    this.scene.environment?.dispose();
     this.controls.dispose();
     this.renderer.dispose();
   }

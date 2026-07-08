@@ -15,9 +15,12 @@ import type {
 } from '@pipeline';
 import { LayerStackScene, STACK_WIDTH } from './scene';
 import { makeLayerGeometry } from './geometry';
+import { makeCompositeTexture } from './floor';
 
 /** Longest side of the internal working image (brief: downscale before quantization). */
 const MAX_WORKING_DIMENSION = 1024;
+/** World-space thickness of the extruded acrylic slabs when glass is on. */
+const SLAB_DEPTH = 0.06;
 
 export interface ChromaticLayersResult {
   palette: PaletteColor[];
@@ -49,11 +52,14 @@ export class ChromaticLayersElement extends HTMLElement {
     width: number;
     height: number;
   };
+  /** Last traced regions, so toggling glass rebuilds geometry without re-tracing. */
+  private lastRegions?: TracedRegion[][];
 
   #k = DEFAULT_K;
   #spacing = 0.4;
   #alphaHash = false;
   #smoothing = DEFAULT_SMOOTHING_ITERATIONS;
+  #glass = true;
 
   connectedCallback(): void {
     if (!this.shadowRoot) {
@@ -68,6 +74,7 @@ export class ChromaticLayersElement extends HTMLElement {
     this.canvas = this.shadowRoot!.querySelector('canvas')!;
     this.scene = new LayerStackScene(this.canvas, this.#spacing);
     this.scene.setAlphaHash(this.#alphaHash);
+    this.scene.setGlass(this.#glass);
 
     this.resizeObserver = new ResizeObserver(() => {
       const { clientWidth, clientHeight } = this;
@@ -127,6 +134,22 @@ export class ChromaticLayersElement extends HTMLElement {
       smoothingIterations: value,
     });
     this.buildStack(cached.palette, regions, cached.width, cached.height);
+  }
+
+  /** Acrylic-glass look (extruded slabs, fresnel rim, reflection, floor pool) vs. flat. */
+  get glass(): boolean {
+    return this.#glass;
+  }
+
+  set glass(value: boolean) {
+    if (value === this.#glass) return;
+    this.#glass = value;
+    this.scene?.setGlass(value);
+    // Rebuild geometry (extruded vs flat) from cached regions — no re-trace needed.
+    const cached = this.lastQuantized;
+    if (cached && this.lastRegions) {
+      this.buildStack(cached.palette, this.lastRegions, cached.width, cached.height);
+    }
   }
 
   resetCamera(): void {
@@ -232,13 +255,22 @@ export class ChromaticLayersElement extends HTMLElement {
     height: number,
   ): void {
     if (!this.scene) return;
+    this.lastRegions = regions;
+    const extrudeDepth = this.#glass ? SLAB_DEPTH : 0;
     const order = layerOrder(palette).filter((paletteIndex) => regions[paletteIndex]!.length > 0);
     const layers = order.map((paletteIndex, stackPosition) => ({
-      geometry: makeLayerGeometry(regions[paletteIndex]!, width, height, STACK_WIDTH)!,
+      geometry: makeLayerGeometry(regions[paletteIndex]!, width, height, STACK_WIDTH, {
+        extrudeDepth,
+      })!,
       colorHex: palette[paletteIndex]!.hex,
       stackPosition,
     }));
+    this.scene.setGlass(this.#glass);
     this.scene.setLayers(layers, width / height);
+    if (this.#glass && this.lastQuantized) {
+      const { assignment } = this.lastQuantized;
+      this.scene.setFloorProjection(makeCompositeTexture(palette, assignment, width, height));
+    }
     this.dispatchEvent(
       new CustomEvent<ChromaticLayersResult>('cl-result', {
         detail: { palette, order, width, height },

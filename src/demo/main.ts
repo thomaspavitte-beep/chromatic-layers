@@ -10,6 +10,7 @@ const spacingInput = document.querySelector<HTMLInputElement>('#spacing')!;
 const spacingOut = document.querySelector<HTMLOutputElement>('#spacingOut')!;
 const smoothingInput = document.querySelector<HTMLInputElement>('#smoothing')!;
 const smoothingOut = document.querySelector<HTMLOutputElement>('#smoothingOut')!;
+const glassInput = document.querySelector<HTMLInputElement>('#glass')!;
 const alphaHashInput = document.querySelector<HTMLInputElement>('#alphaHash')!;
 const resetButton = document.querySelector<HTMLButtonElement>('#resetCam')!;
 const fileInput = document.querySelector<HTMLInputElement>('#file')!;
@@ -36,6 +37,9 @@ spacingInput.addEventListener('input', () => {
 smoothingInput.addEventListener('input', () => {
   smoothingOut.value = smoothingInput.value;
   stack.smoothing = Number(smoothingInput.value);
+});
+glassInput.addEventListener('change', () => {
+  stack.glass = glassInput.checked;
 });
 alphaHashInput.addEventListener('change', () => {
   stack.alphaHash = alphaHashInput.checked;
