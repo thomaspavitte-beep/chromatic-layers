@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chromatic Layers</title>
+    <style>
+      :root {
+        --bg: #131313;
+        --ink: #f2f3f5;
+        --muted: #9aa0a6;
+        --surface: #1d2023;
+        --border: #3a3f45;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        background: var(--bg);
+        color: var(--ink);
+        font: 13px/1.5 -apple-system, 'Helvetica Neue', sans-serif;
+      }
+      #app {
+        position: relative;
+        height: 100%;
+      }
+      chromatic-layers {
+        position: absolute;
+        inset: 0;
+      }
+      #panel {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        width: 220px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      #panel h1 {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      #panel label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        color: var(--muted);
+      }
+      #panel label span output {
+        color: var(--ink);
+      }
+      #panel input[type='range'] {
+        width: 100%;
+      }
+      #panel .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+      }
+      #panel button {
+        background: none;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--ink);
+        padding: 6px 10px;
+        cursor: pointer;
+      }
+      #panel button:hover {
+        border-color: var(--muted);
+      }
+      #status {
+        color: var(--muted);
+        min-height: 1.5em;
+      }
+      #swatches {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      #swatches i {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        border: 1px solid rgb(255 255 255 / 0.12);
+      }
+      #dropzone {
+        position: absolute;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgb(19 19 19 / 0.82);
+        border: 2px dashed var(--muted);
+        font-size: 16px;
+        color: var(--ink);
+        pointer-events: none;
+      }
+      body.dragging #dropzone {
+        display: flex;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <chromatic-layers id="stack"></chromatic-layers>
+      <aside id="panel">
+        <h1>Chromatic Layers</h1>
+        <label>
+          <span>Colours (k) <output id="kOut"></output></span>
+          <input id="k" type="range" min="3" max="16" step="1" />
+        </label>
+        <label>
+          <span>Spacing <output id="spacingOut"></output></span>
+          <input id="spacing" type="range" min="0" max="1.2" step="0.02" />
+        </label>
+        <div class="row">
+          <input id="alphaHash" type="checkbox" />
+          <label for="alphaHash">alphaHash (debug)</label>
+        </div>
+        <div class="row">
+          <button id="pick">Open image…</button>
+          <button id="resetCam">Reset view</button>
+        </div>
+        <div id="status"></div>
+        <div id="swatches"></div>
+      </aside>
+      <div id="dropzone">Drop an image to explode it</div>
+    </div>
+    <input type="file" id="file" accept="image/*" hidden />
+    <script type="module" src="/src/demo/main.ts"></script>
+  </body>
+</html>

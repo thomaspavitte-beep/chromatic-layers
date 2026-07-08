@@ -61,3 +61,26 @@ export interface LayerMask {
 }
 
 export type LayerOrderMode = 'luminance';
+
+/** Request handled by the pipeline worker (`src/pipeline/worker.ts`). */
+export interface PipelineWorkerRequest {
+  id: number;
+  /** RGBA bytes; transferred, not copied. */
+  pixels: ArrayBuffer;
+  width: number;
+  height: number;
+  k?: number;
+  minIslandPixels?: number;
+}
+
+export type PipelineWorkerResponse =
+  | { id: number; type: 'progress'; fraction: number }
+  | {
+      id: number;
+      type: 'result';
+      palette: PaletteColor[];
+      /** Cleaned per-pixel palette index; transferred back. */
+      assignment: ArrayBuffer;
+      width: number;
+      height: number;
+    };

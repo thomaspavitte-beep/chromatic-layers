@@ -1,0 +1,190 @@
+import { DEFAULT_K, layerOrder } from '@pipeline';
+import type { PaletteColor, PipelineWorkerRequest, PipelineWorkerResponse } from '@pipeline';
+import { LayerStackScene } from './scene';
+import { makeLayerTexture } from './textures';
+
+/** Longest side of the internal working image (brief: downscale before quantization). */
+const MAX_WORKING_DIMENSION = 1024;
+
+export interface ChromaticLayersResult {
+  palette: PaletteColor[];
+  /** Palette indices back-of-stack → front (luminance dark → light). */
+  order: number[];
+  width: number;
+  height: number;
+}
+
+/**
+ * <chromatic-layers> — the screen consumer. Feed it an image; it quantizes in a worker and
+ * renders the colour separation as a stack of transparent planes. Emits:
+ *   'cl-progress'  detail { fraction }
+ *   'cl-result'    detail ChromaticLayersResult
+ *   'cl-error'     detail { message }
+ */
+export class ChromaticLayersElement extends HTMLElement {
+  private canvas!: HTMLCanvasElement;
+  private scene?: LayerStackScene;
+  private worker?: Worker;
+  private resizeObserver?: ResizeObserver;
+  private requestId = 0;
+  /** Kept so k can change without re-decoding the image. */
+  private sourcePixels?: { data: Uint8ClampedArray; width: number; height: number };
+
+  #k = DEFAULT_K;
+  #spacing = 0.4;
+  #alphaHash = false;
+
+  connectedCallback(): void {
+    if (!this.shadowRoot) {
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = `
+        <style>
+          :host { display: block; }
+          canvas { display: block; width: 100%; height: 100%; }
+        </style>
+        <canvas></canvas>`;
+    }
+    this.canvas = this.shadowRoot!.querySelector('canvas')!;
+    this.scene = new LayerStackScene(this.canvas, this.#spacing);
+    this.scene.setAlphaHash(this.#alphaHash);
+
+    this.resizeObserver = new ResizeObserver(() => {
+      const { clientWidth, clientHeight } = this;
+      if (clientWidth && clientHeight) this.scene?.resize(clientWidth, clientHeight);
+    });
+    this.resizeObserver.observe(this);
+  }
+
+  disconnectedCallback(): void {
+    this.resizeObserver?.disconnect();
+    this.worker?.terminate();
+    this.worker = undefined;
+    this.scene?.dispose();
+    this.scene = undefined;
+  }
+
+  get k(): number {
+    return this.#k;
+  }
+
+  set k(value: number) {
+    if (value === this.#k) return;
+    this.#k = value;
+    if (this.sourcePixels) this.process();
+  }
+
+  get spacing(): number {
+    return this.#spacing;
+  }
+
+  set spacing(value: number) {
+    this.#spacing = value;
+    this.scene?.setSpacing(value);
+  }
+
+  get alphaHash(): boolean {
+    return this.#alphaHash;
+  }
+
+  set alphaHash(value: boolean) {
+    this.#alphaHash = value;
+    this.scene?.setAlphaHash(value);
+  }
+
+  resetCamera(): void {
+    this.scene?.resetCamera();
+  }
+
+  /** Load an image from a Blob/File or URL, downscale, quantize, and rebuild the stack. */
+  async loadImage(source: Blob | string): Promise<void> {
+    try {
+      const blob = typeof source === 'string' ? await (await fetch(source)).blob() : source;
+      const bitmap = await createImageBitmap(blob);
+      this.sourcePixels = decodePixels(bitmap);
+      bitmap.close();
+      this.process();
+    } catch (error) {
+      this.emitError(error);
+    }
+  }
+
+  private process(): void {
+    if (!this.sourcePixels) return;
+    const { data, width, height } = this.sourcePixels;
+    const id = ++this.requestId;
+
+    this.worker?.terminate();
+    this.worker = new Worker(new URL('../pipeline/worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    this.worker.onerror = (event) => this.emitError(event.message ?? 'worker error');
+    this.worker.onmessage = (event: MessageEvent<PipelineWorkerResponse>) => {
+      const message = event.data;
+      if (message.id !== id) return; // stale request
+      if (message.type === 'progress') {
+        this.dispatchEvent(
+          new CustomEvent('cl-progress', { detail: { fraction: message.fraction } }),
+        );
+        return;
+      }
+      this.buildStack(message.palette, new Uint8Array(message.assignment), width, height);
+    };
+
+    // Copy so the retained source pixels survive the transfer.
+    const pixels = data.slice().buffer;
+    const request: PipelineWorkerRequest = { id, pixels, width, height, k: this.#k };
+    this.worker.postMessage(request, [pixels]);
+  }
+
+  private buildStack(
+    palette: PaletteColor[],
+    assignment: Uint8Array,
+    width: number,
+    height: number,
+  ): void {
+    if (!this.scene) return;
+    const order = layerOrder(palette);
+    const layers = order.map((paletteIndex, stackPosition) => ({
+      texture: makeLayerTexture(assignment, width, height, paletteIndex, palette[paletteIndex]!),
+      stackPosition,
+    }));
+    this.scene.setLayers(layers, width / height);
+    this.dispatchEvent(
+      new CustomEvent<ChromaticLayersResult>('cl-result', {
+        detail: { palette, order, width, height },
+      }),
+    );
+  }
+
+  private emitError(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    this.dispatchEvent(new CustomEvent('cl-error', { detail: { message } }));
+  }
+}
+
+/** Downscale to the working dimension and read back RGBA bytes. */
+function decodePixels(bitmap: ImageBitmap): {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+} {
+  const scale = Math.min(1, MAX_WORKING_DIMENSION / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('decodePixels: 2d context unavailable');
+  ctx.drawImage(bitmap, 0, 0, width, height);
+  const image = ctx.getImageData(0, 0, width, height);
+  return { data: image.data, width, height };
+}
+
+customElements.define('chromatic-layers', ChromaticLayersElement);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'chromatic-layers': ChromaticLayersElement;
+  }
+}
