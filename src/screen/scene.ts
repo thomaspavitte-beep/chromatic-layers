@@ -1,23 +1,31 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { makeGlassMaterial } from './glass-material';
+import { makeAcrylicPanelMaterial } from './glass-material';
+import { makePanelGeometry } from './geometry';
 import { FloorProjection } from './floor';
 
 /** World-space width of the layer stack; height follows the image aspect. */
 export const STACK_WIDTH = 10;
 const CAMERA_FOV = 35;
 const BACKGROUND = 0x131313;
+/** Thickness of each clear acrylic sheet, and how far the colour print floats off its face. */
+const PANEL_DEPTH = 0.06;
+const PRINT_OFFSET = 0.002;
 
 export interface LayerInput {
-  /** Vector geometry for the layer (see makeLayerGeometry). */
+  /** Flat vector geometry for the layer's colour print (see makeLayerGeometry). */
   geometry: THREE.BufferGeometry;
   colorHex: string;
   /** Back of the stack first. */
   stackPosition: number;
 }
 
-type LayerMaterial = THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+/** One rendered layer: a clear acrylic sheet (glass mode only) plus the colour printed on it. */
+interface LayerObject {
+  group: THREE.Group;
+  print: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+}
 
 /**
  * Owns the Three.js renderer, camera, controls and the stack of layer planes.
@@ -30,7 +38,7 @@ export class LayerStackScene {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private planes: THREE.Mesh<THREE.BufferGeometry, LayerMaterial>[] = [];
+  private layers: LayerObject[] = [];
   private stackHeight = STACK_WIDTH;
   private spacing: number;
   private alphaHash = false;
@@ -68,26 +76,35 @@ export class LayerStackScene {
 
   /** Replace the stack. `layers` come back-of-stack first (dark → light for luminance order). */
   setLayers(layers: LayerInput[], aspect: number): void {
-    for (const plane of this.planes) {
-      this.scene.remove(plane);
-      plane.geometry.dispose();
-      plane.material.dispose();
-    }
-    this.planes = [];
-
+    this.clearLayers();
     this.stackHeight = STACK_WIDTH / aspect;
+
     for (const layer of layers) {
-      const material: LayerMaterial = this.glass
-        ? makeGlassMaterial(layer.colorHex)
-        : new THREE.MeshBasicMaterial({
-            color: new THREE.Color(layer.colorHex),
-            side: THREE.DoubleSide,
-          });
-      const plane = new THREE.Mesh(layer.geometry, material);
-      plane.renderOrder = layer.stackPosition; // back renders first
-      this.scene.add(plane);
-      this.planes.push(plane);
+      const group = new THREE.Group();
+
+      const print = new THREE.Mesh(
+        layer.geometry,
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(layer.colorHex), side: THREE.DoubleSide }),
+      );
+      // Colour on top → drawn just after its own sheet; sheets/prints interleave back→front.
+      print.renderOrder = layer.stackPosition * 2 + 1;
+
+      if (this.glass) {
+        // Every sheet is the same full size, so the stack self-aligns like real acrylic panels.
+        const panel = new THREE.Mesh(
+          makePanelGeometry(STACK_WIDTH, this.stackHeight, PANEL_DEPTH),
+          makeAcrylicPanelMaterial(),
+        );
+        panel.renderOrder = layer.stackPosition * 2;
+        group.add(panel);
+        print.position.z = PANEL_DEPTH / 2 + PRINT_OFFSET; // sit on the sheet's front face
+      }
+
+      group.add(print);
+      this.scene.add(group);
+      this.layers.push({ group, print });
     }
+
     this.floor.setVisible(this.glass);
     this.applyTransparencyMode();
     this.layoutPlanes();
@@ -137,11 +154,24 @@ export class LayerStackScene {
 
   dispose(): void {
     cancelAnimationFrame(this.frameHandle);
-    this.setLayers([], 1);
+    this.clearLayers();
     this.floor.dispose();
     this.scene.environment?.dispose();
     this.controls.dispose();
     this.renderer.dispose();
+  }
+
+  private clearLayers(): void {
+    for (const { group } of this.layers) {
+      this.scene.remove(group);
+      for (const child of group.children) {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+          child.material.dispose();
+        }
+      }
+    }
+    this.layers = [];
   }
 
   private viewAspect(): number {
@@ -149,7 +179,7 @@ export class LayerStackScene {
   }
 
   private stackDepth(): number {
-    return Math.max(0, this.planes.length - 1) * this.spacing;
+    return Math.max(0, this.layers.length - 1) * this.spacing;
   }
 
   /**
@@ -165,20 +195,21 @@ export class LayerStackScene {
   }
 
   private layoutPlanes(): void {
-    const mid = (this.planes.length - 1) / 2;
+    const mid = (this.layers.length - 1) / 2;
     const camZ = this.sweetSpotZ();
-    this.planes.forEach((plane, i) => {
+    this.layers.forEach(({ group }, i) => {
       const z = (i - mid) * this.spacing;
-      plane.position.z = z;
-      // Anamorphic compensation: back layers grow, front layers shrink, so every layer
-      // subtends the same angle from the sweet spot and front-on registration is exact.
-      plane.scale.setScalar((camZ - z) / camZ);
+      group.position.z = z;
+      // Anamorphic compensation: back sheets grow, front sheets shrink, so every identical
+      // sheet subtends the same angle from the sweet spot and front-on registration is exact.
+      group.scale.setScalar((camZ - z) / camZ);
     });
   }
 
+  /** Transparency mode applies to the colour prints; the clear sheets keep their own blending. */
   private applyTransparencyMode(): void {
-    for (const plane of this.planes) {
-      const material = plane.material;
+    for (const { print } of this.layers) {
+      const material = print.material;
       if (this.alphaHash) {
         material.transparent = false;
         material.depthWrite = true;

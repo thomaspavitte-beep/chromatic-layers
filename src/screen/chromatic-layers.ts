@@ -19,8 +19,6 @@ import { makeCompositeTexture } from './floor';
 
 /** Longest side of the internal working image (brief: downscale before quantization). */
 const MAX_WORKING_DIMENSION = 1024;
-/** World-space thickness of the extruded acrylic slabs when glass is on. */
-const SLAB_DEPTH = 0.06;
 
 export interface ChromaticLayersResult {
   palette: PaletteColor[];
@@ -256,12 +254,9 @@ export class ChromaticLayersElement extends HTMLElement {
   ): void {
     if (!this.scene) return;
     this.lastRegions = regions;
-    const extrudeDepth = this.#glass ? SLAB_DEPTH : 0;
     const order = layerOrder(palette).filter((paletteIndex) => regions[paletteIndex]!.length > 0);
     const layers = order.map((paletteIndex, stackPosition) => ({
-      geometry: makeLayerGeometry(regions[paletteIndex]!, width, height, STACK_WIDTH, {
-        extrudeDepth,
-      })!,
+      geometry: makeLayerGeometry(regions[paletteIndex]!, width, height, STACK_WIDTH)!,
       colorHex: palette[paletteIndex]!.hex,
       stackPosition,
     }));
