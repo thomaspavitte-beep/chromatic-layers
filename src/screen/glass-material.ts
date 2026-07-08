@@ -18,12 +18,12 @@ export function makeAcrylicPanelMaterial(): THREE.MeshStandardMaterial {
     color: new THREE.Color(0xeaf2f8),
     roughness: 0.08,
     metalness: 0,
-    envMapIntensity: 0.8,
+    envMapIntensity: 0.6,
     side: THREE.DoubleSide,
     transparent: true,
-    // Kept very low so 10 stacked sheets don't haze the head-on image; the fresnel edge glow
+    // Kept very low so 10 stacked sheets barely haze the head-on image; the fresnel edge glow
     // (below) is what reveals each sheet as you orbit off-axis.
-    opacity: 0.02,
+    opacity: 0.01,
     depthWrite: false,
   });
 

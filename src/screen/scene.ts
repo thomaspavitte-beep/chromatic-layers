@@ -197,12 +197,13 @@ export class LayerStackScene {
   private layoutPlanes(): void {
     const mid = (this.layers.length - 1) / 2;
     const camZ = this.sweetSpotZ();
-    this.layers.forEach(({ group }, i) => {
+    this.layers.forEach(({ group, print }, i) => {
       const z = (i - mid) * this.spacing;
       group.position.z = z;
-      // Anamorphic compensation: back sheets grow, front sheets shrink, so every identical
-      // sheet subtends the same angle from the sweet spot and front-on registration is exact.
-      group.scale.setScalar((camZ - z) / camZ);
+      // The acrylic sheets stay identical in size (like real fabricated panels); only the
+      // colour print is anamorphically scaled — back prints grow, front prints shrink — so
+      // every print subtends the same angle from the sweet spot and registers front-on.
+      print.scale.setScalar((camZ - z) / camZ);
     });
   }
 
