@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanupIslands, separate } from '@pipeline';
+import { cleanupIslands, separate, smoothAssignment } from '@pipeline';
 import type { QuantizeResult, PaletteColor } from '@pipeline';
 
 function fakePalette(n: number): PaletteColor[] {
@@ -59,6 +59,51 @@ describe('cleanupIslands', () => {
     const assignment = Uint8Array.from(rows.flat());
     cleanupIslands(assignment, 5, 4, 2);
     expect(assignment[7]).toBe(1);
+  });
+});
+
+describe('smoothAssignment', () => {
+  it('flips isolated pixels to the surrounding majority', () => {
+    const rows = [
+      [0, 0, 0],
+      [0, 1, 0],
+      [0, 0, 0],
+    ];
+    const assignment = Uint8Array.from(rows.flat());
+    smoothAssignment(assignment, 3, 3, 1);
+    expect([...assignment]).toEqual(new Array(9).fill(0));
+  });
+
+  it('preserves the partition (every pixel keeps a valid palette index)', () => {
+    const rows = [
+      [0, 0, 1, 1],
+      [0, 2, 1, 1],
+      [2, 2, 2, 1],
+      [2, 2, 2, 2],
+    ];
+    const assignment = Uint8Array.from(rows.flat());
+    smoothAssignment(assignment, 4, 4, 1);
+    for (const v of assignment) expect([0, 1, 2]).toContain(v);
+  });
+
+  it('erodes a one-pixel protrusion into a flat edge', () => {
+    const rows = [
+      [0, 0, 0, 0, 0],
+      [0, 0, 1, 0, 0],
+      [1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1],
+    ];
+    const assignment = Uint8Array.from(rows.flat());
+    smoothAssignment(assignment, 5, 4, 1);
+    // The protruding 1 at (2,1) is outvoted 5:4 by the surrounding 0s.
+    expect(assignment[1 * 5 + 2]).toBe(0);
+  });
+
+  it('radius 0 is the identity', () => {
+    const assignment = Uint8Array.from([0, 1, 2, 1]);
+    const before = [...assignment];
+    smoothAssignment(assignment, 2, 2, 0);
+    expect([...assignment]).toEqual(before);
   });
 });
 

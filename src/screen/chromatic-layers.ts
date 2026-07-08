@@ -1,7 +1,20 @@
-import { DEFAULT_K, cleanupIslands, layerOrder, quantize } from '@pipeline';
-import type { PaletteColor, PipelineWorkerRequest, PipelineWorkerResponse } from '@pipeline';
-import { LayerStackScene } from './scene';
-import { makeLayerTexture } from './textures';
+import {
+  DEFAULT_K,
+  DEFAULT_SMOOTHING_ITERATIONS,
+  cleanupIslands,
+  layerOrder,
+  quantize,
+  smoothAssignment,
+  traceLayers,
+} from '@pipeline';
+import type {
+  PaletteColor,
+  PipelineWorkerRequest,
+  PipelineWorkerResponse,
+  TracedRegion,
+} from '@pipeline';
+import { LayerStackScene, STACK_WIDTH } from './scene';
+import { makeLayerGeometry } from './geometry';
 
 /** Longest side of the internal working image (brief: downscale before quantization). */
 const MAX_WORKING_DIMENSION = 1024;
@@ -29,10 +42,18 @@ export class ChromaticLayersElement extends HTMLElement {
   private requestId = 0;
   /** Kept so k can change without re-decoding the image. */
   private sourcePixels?: { data: Uint8ClampedArray; width: number; height: number };
+  /** Last quantized result, so smoothing can re-trace without re-running k-means. */
+  private lastQuantized?: {
+    palette: PaletteColor[];
+    assignment: Uint8Array;
+    width: number;
+    height: number;
+  };
 
   #k = DEFAULT_K;
   #spacing = 0.4;
   #alphaHash = false;
+  #smoothing = DEFAULT_SMOOTHING_ITERATIONS;
 
   connectedCallback(): void {
     if (!this.shadowRoot) {
@@ -91,6 +112,23 @@ export class ChromaticLayersElement extends HTMLElement {
     this.scene?.setAlphaHash(value);
   }
 
+  /** Chaikin iterations for the vector outlines (0 = pixel-exact, 3 = very soft). */
+  get smoothing(): number {
+    return this.#smoothing;
+  }
+
+  set smoothing(value: number) {
+    if (value === this.#smoothing) return;
+    this.#smoothing = value;
+    // Re-trace only — quantization is the slow part and its result is cached.
+    const cached = this.lastQuantized;
+    if (!cached) return;
+    const regions = traceLayers(cached.assignment, cached.palette.length, cached.width, cached.height, {
+      smoothingIterations: value,
+    });
+    this.buildStack(cached.palette, regions, cached.width, cached.height);
+  }
+
   resetCamera(): void {
     this.scene?.resetCamera();
   }
@@ -144,12 +182,25 @@ export class ChromaticLayersElement extends HTMLElement {
         );
         return;
       }
-      this.buildStack(message.palette, new Uint8Array(message.assignment), width, height);
+      this.lastQuantized = {
+        palette: message.palette,
+        assignment: new Uint8Array(message.assignment),
+        width,
+        height,
+      };
+      this.buildStack(message.palette, message.regions, width, height);
     };
 
     // Copy so the retained source pixels survive the transfer.
     const pixels = data.slice().buffer;
-    const request: PipelineWorkerRequest = { id, pixels, width, height, k: this.#k };
+    const request: PipelineWorkerRequest = {
+      id,
+      pixels,
+      width,
+      height,
+      k: this.#k,
+      smoothingIterations: this.#smoothing,
+    };
     this.worker.postMessage(request, [pixels]);
   }
 
@@ -162,8 +213,13 @@ export class ChromaticLayersElement extends HTMLElement {
         this.dispatchEvent(new CustomEvent('cl-progress', { detail: { fraction } })),
       );
       cleanupIslands(result.assignment, width, height);
+      smoothAssignment(result.assignment, width, height);
+      const regions = traceLayers(result.assignment, result.palette.length, width, height, {
+        smoothingIterations: this.#smoothing,
+      });
       if (id !== this.requestId) return;
-      this.buildStack(result.palette, result.assignment, width, height);
+      this.lastQuantized = { palette: result.palette, assignment: result.assignment, width, height };
+      this.buildStack(result.palette, regions, width, height);
     } catch (error) {
       this.emitError(error);
     }
@@ -171,14 +227,15 @@ export class ChromaticLayersElement extends HTMLElement {
 
   private buildStack(
     palette: PaletteColor[],
-    assignment: Uint8Array,
+    regions: TracedRegion[][],
     width: number,
     height: number,
   ): void {
     if (!this.scene) return;
-    const order = layerOrder(palette);
+    const order = layerOrder(palette).filter((paletteIndex) => regions[paletteIndex]!.length > 0);
     const layers = order.map((paletteIndex, stackPosition) => ({
-      texture: makeLayerTexture(assignment, width, height, paletteIndex, palette[paletteIndex]!),
+      geometry: makeLayerGeometry(regions[paletteIndex]!, width, height, STACK_WIDTH)!,
+      colorHex: palette[paletteIndex]!.hex,
       stackPosition,
     }));
     this.scene.setLayers(layers, width / height);

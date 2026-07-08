@@ -62,6 +62,22 @@ export interface LayerMask {
 
 export type LayerOrderMode = 'luminance';
 
+/**
+ * One connected region of a layer as vector outlines in pixel coordinates.
+ * Rings are flat [x0,y0, x1,y1, …] arrays, implicitly closed.
+ */
+export interface TracedRegion {
+  outer: number[];
+  holes: number[][];
+}
+
+export interface TraceOptions {
+  /** Douglas-Peucker tolerance in pixels before smoothing. */
+  simplifyTolerance?: number;
+  /** Chaikin corner-cutting iterations (0 = raw pixel-exact outlines). */
+  smoothingIterations?: number;
+}
+
 /** Request handled by the pipeline worker (`src/pipeline/worker.ts`). */
 export interface PipelineWorkerRequest {
   id: number;
@@ -71,6 +87,7 @@ export interface PipelineWorkerRequest {
   height: number;
   k?: number;
   minIslandPixels?: number;
+  smoothingIterations?: number;
 }
 
 export type PipelineWorkerResponse =
@@ -81,6 +98,8 @@ export type PipelineWorkerResponse =
       palette: PaletteColor[];
       /** Cleaned per-pixel palette index; transferred back. */
       assignment: ArrayBuffer;
+      /** Vector outlines per palette index. */
+      regions: TracedRegion[][];
       width: number;
       height: number;
     };

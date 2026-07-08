@@ -1,6 +1,7 @@
 // Thin Web Worker adapter around the pipeline: message plumbing and progress only.
 import { quantize } from './quantize';
-import { cleanupIslands } from './separate';
+import { cleanupIslands, smoothAssignment } from './separate';
+import { traceLayers } from './trace';
 import type { PipelineWorkerRequest, PipelineWorkerResponse } from './types';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -10,7 +11,7 @@ function post(message: PipelineWorkerResponse, transfer: Transferable[] = []): v
 }
 
 scope.onmessage = (event: MessageEvent<PipelineWorkerRequest>) => {
-  const { id, pixels, width, height, k, minIslandPixels } = event.data;
+  const { id, pixels, width, height, k, minIslandPixels, smoothingIterations } = event.data;
   const buffer = { data: new Uint8ClampedArray(pixels), width, height };
 
   let lastReported = -1;
@@ -24,6 +25,12 @@ scope.onmessage = (event: MessageEvent<PipelineWorkerRequest>) => {
   });
 
   cleanupIslands(result.assignment, width, height, minIslandPixels);
+  smoothAssignment(result.assignment, width, height);
+  const regions = traceLayers(result.assignment, result.palette.length, width, height, {
+    smoothingIterations,
+  });
   const assignment = result.assignment.buffer as ArrayBuffer;
-  post({ id, type: 'result', palette: result.palette, assignment, width, height }, [assignment]);
+  post({ id, type: 'result', palette: result.palette, assignment, regions, width, height }, [
+    assignment,
+  ]);
 };

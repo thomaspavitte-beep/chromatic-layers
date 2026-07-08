@@ -8,6 +8,8 @@ const kInput = document.querySelector<HTMLInputElement>('#k')!;
 const kOut = document.querySelector<HTMLOutputElement>('#kOut')!;
 const spacingInput = document.querySelector<HTMLInputElement>('#spacing')!;
 const spacingOut = document.querySelector<HTMLOutputElement>('#spacingOut')!;
+const smoothingInput = document.querySelector<HTMLInputElement>('#smoothing')!;
+const smoothingOut = document.querySelector<HTMLOutputElement>('#smoothingOut')!;
 const alphaHashInput = document.querySelector<HTMLInputElement>('#alphaHash')!;
 const resetButton = document.querySelector<HTMLButtonElement>('#resetCam')!;
 const fileInput = document.querySelector<HTMLInputElement>('#file')!;
@@ -18,6 +20,8 @@ kInput.value = String(DEFAULT_K);
 kOut.value = kInput.value;
 spacingInput.value = String(stack.spacing);
 spacingOut.value = spacingInput.value;
+smoothingInput.value = String(stack.smoothing);
+smoothingOut.value = smoothingInput.value;
 
 kInput.addEventListener('input', () => {
   kOut.value = kInput.value;
@@ -28,6 +32,10 @@ kInput.addEventListener('change', () => {
 spacingInput.addEventListener('input', () => {
   spacingOut.value = spacingInput.value;
   stack.spacing = Number(spacingInput.value);
+});
+smoothingInput.addEventListener('input', () => {
+  smoothingOut.value = smoothingInput.value;
+  stack.smoothing = Number(smoothingInput.value);
 });
 alphaHashInput.addEventListener('change', () => {
   stack.alphaHash = alphaHashInput.checked;

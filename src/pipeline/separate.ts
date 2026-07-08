@@ -1,6 +1,50 @@
+import { MAX_K } from './quantize';
 import type { LayerMask, QuantizeResult, SeparateOptions } from './types';
 
 export const DEFAULT_MIN_ISLAND_PIXELS = 24;
+
+/**
+ * Partition-preserving joint smoothing: replace each pixel's palette index with the
+ * majority index in its (2·radius+1)² window. Adjacent regions share the same softened
+ * border, so no gaps open between layers — unlike smoothing each layer independently.
+ * Ties keep the current pixel's index (else lowest index wins). Mutates in place.
+ */
+export function smoothAssignment(
+  assignment: Uint8Array,
+  width: number,
+  height: number,
+  radius = 1,
+): Uint8Array {
+  if (radius <= 0) return assignment;
+  const src = assignment.slice();
+  const counts = new Uint32Array(MAX_K);
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(height - 1, y + radius);
+    for (let x = 0; x < width; x++) {
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(width - 1, x + radius);
+      counts.fill(0);
+      for (let wy = y0; wy <= y1; wy++) {
+        for (let wx = x0; wx <= x1; wx++) {
+          const v = src[wy * width + wx]!;
+          counts[v] = counts[v]! + 1;
+        }
+      }
+      const current = src[y * width + x]!;
+      let best = current;
+      let bestCount = counts[current]!;
+      for (let idx = 0; idx < MAX_K; idx++) {
+        if (counts[idx]! > bestCount) {
+          best = idx;
+          bestCount = counts[idx]!;
+        }
+      }
+      assignment[y * width + x] = best;
+    }
+  }
+  return assignment;
+}
 
 /**
  * Remove tiny connected regions ("confetti") from the assignment in place.

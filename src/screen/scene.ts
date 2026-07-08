@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-/** World-space width of the layer planes; height follows the image aspect. */
-const STACK_WIDTH = 10;
+/** World-space width of the layer stack; height follows the image aspect. */
+export const STACK_WIDTH = 10;
 const CAMERA_FOV = 35;
 const BACKGROUND = 0x131313;
 
 export interface LayerInput {
-  texture: THREE.Texture;
+  /** Flat vector geometry for the layer (see makeLayerGeometry). */
+  geometry: THREE.BufferGeometry;
+  colorHex: string;
   /** Back of the stack first. */
   stackPosition: number;
 }
@@ -23,7 +25,8 @@ export class LayerStackScene {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private planes: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
+  private planes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
+  private stackHeight = STACK_WIDTH;
   private spacing: number;
   private alphaHash = false;
   private frameHandle = 0;
@@ -51,18 +54,17 @@ export class LayerStackScene {
     for (const plane of this.planes) {
       this.scene.remove(plane);
       plane.geometry.dispose();
-      plane.material.map?.dispose();
       plane.material.dispose();
     }
     this.planes = [];
 
-    const height = STACK_WIDTH / aspect;
+    this.stackHeight = STACK_WIDTH / aspect;
     for (const layer of layers) {
       const material = new THREE.MeshBasicMaterial({
-        map: layer.texture,
+        color: new THREE.Color(layer.colorHex),
         side: THREE.DoubleSide,
       });
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(STACK_WIDTH, height), material);
+      const plane = new THREE.Mesh(layer.geometry, material);
       plane.renderOrder = layer.stackPosition; // back renders first
       this.scene.add(plane);
       this.planes.push(plane);
@@ -124,8 +126,7 @@ export class LayerStackScene {
    * plane fits the whole stack.
    */
   private sweetSpotZ(): number {
-    const aspectHeight = this.planes[0] ? this.planes[0].geometry.parameters.height : STACK_WIDTH;
-    const fitHeight = Math.max(aspectHeight, STACK_WIDTH / this.viewAspect());
+    const fitHeight = Math.max(this.stackHeight, STACK_WIDTH / this.viewAspect());
     const distance = (fitHeight / 2 / Math.tan((CAMERA_FOV * Math.PI) / 360)) * 1.12;
     return distance + this.stackDepth() / 2;
   }
