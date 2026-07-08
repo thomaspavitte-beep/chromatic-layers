@@ -95,6 +95,11 @@ export class ChromaticLayersElement extends HTMLElement {
     this.scene?.resetCamera();
   }
 
+  /** Programmatic camera swing (radians); groundwork for the Phase 3 idle orbit. */
+  orbit(azimuth: number, polar?: number): void {
+    this.scene?.orbit(azimuth, polar);
+  }
+
   /** Load an image from a Blob/File or URL, downscale, quantize, and rebuild the stack. */
   async loadImage(source: Blob | string): Promise<void> {
     try {

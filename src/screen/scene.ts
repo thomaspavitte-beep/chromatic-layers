@@ -82,6 +82,14 @@ export class LayerStackScene {
     this.applyTransparencyMode();
   }
 
+  /** Swing the camera around the stack, keeping the current distance. Angles in radians. */
+  orbit(azimuth: number, polar = Math.PI / 2): void {
+    const distance = this.camera.position.distanceTo(this.controls.target);
+    const spherical = new THREE.Spherical(distance, polar, azimuth);
+    this.camera.position.setFromSpherical(spherical).add(this.controls.target);
+    this.controls.update();
+  }
+
   resetCamera(): void {
     const aspectHeight = this.planes[0] ? this.planes[0].geometry.parameters.height : STACK_WIDTH;
     const fitHeight = Math.max(aspectHeight, STACK_WIDTH / this.viewAspect());
