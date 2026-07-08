@@ -91,10 +91,7 @@ export class LayerStackScene {
   }
 
   resetCamera(): void {
-    const aspectHeight = this.planes[0] ? this.planes[0].geometry.parameters.height : STACK_WIDTH;
-    const fitHeight = Math.max(aspectHeight, STACK_WIDTH / this.viewAspect());
-    const distance = (fitHeight / 2 / Math.tan((CAMERA_FOV * Math.PI) / 360)) * 1.12;
-    this.camera.position.set(0, 0, distance + this.stackDepth() / 2);
+    this.camera.position.set(0, 0, this.sweetSpotZ());
     this.controls.target.set(0, 0, 0);
     this.controls.update();
   }
@@ -120,10 +117,28 @@ export class LayerStackScene {
     return Math.max(0, this.planes.length - 1) * this.spacing;
   }
 
+  /**
+   * Camera z of the front-on sweet spot: fit distance to the reference (z=0) plane plus
+   * half the stack depth. Also the reference point for the anamorphic layer scaling —
+   * from here every compensated plane projects identically, so fitting the reference
+   * plane fits the whole stack.
+   */
+  private sweetSpotZ(): number {
+    const aspectHeight = this.planes[0] ? this.planes[0].geometry.parameters.height : STACK_WIDTH;
+    const fitHeight = Math.max(aspectHeight, STACK_WIDTH / this.viewAspect());
+    const distance = (fitHeight / 2 / Math.tan((CAMERA_FOV * Math.PI) / 360)) * 1.12;
+    return distance + this.stackDepth() / 2;
+  }
+
   private layoutPlanes(): void {
     const mid = (this.planes.length - 1) / 2;
+    const camZ = this.sweetSpotZ();
     this.planes.forEach((plane, i) => {
-      plane.position.z = (i - mid) * this.spacing;
+      const z = (i - mid) * this.spacing;
+      plane.position.z = z;
+      // Anamorphic compensation: back layers grow, front layers shrink, so every layer
+      // subtends the same angle from the sweet spot and front-on registration is exact.
+      plane.scale.setScalar((camZ - z) / camZ);
     });
   }
 
