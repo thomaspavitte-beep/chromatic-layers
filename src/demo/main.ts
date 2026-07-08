@@ -9,7 +9,6 @@ const kOut = document.querySelector<HTMLOutputElement>('#kOut')!;
 const spacingInput = document.querySelector<HTMLInputElement>('#spacing')!;
 const spacingOut = document.querySelector<HTMLOutputElement>('#spacingOut')!;
 const alphaHashInput = document.querySelector<HTMLInputElement>('#alphaHash')!;
-const pickButton = document.querySelector<HTMLButtonElement>('#pick')!;
 const resetButton = document.querySelector<HTMLButtonElement>('#resetCam')!;
 const fileInput = document.querySelector<HTMLInputElement>('#file')!;
 const status = document.querySelector<HTMLDivElement>('#status')!;
@@ -35,10 +34,18 @@ alphaHashInput.addEventListener('change', () => {
 });
 resetButton.addEventListener('click', () => stack.resetCamera());
 
-pickButton.addEventListener('click', () => fileInput.click());
+// The "Open image…" control is a <label for="file"> so the picker opens natively,
+// without a synthetic input.click() (blocked in some embedded webviews).
 fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
   if (file) load(file);
+});
+
+// Paste (⌘V) an image as a third way in.
+window.addEventListener('paste', (event) => {
+  const items = (event as ClipboardEvent).clipboardData?.items ?? [];
+  const image = [...items].find((item) => item.type.startsWith('image/'))?.getAsFile();
+  if (image) load(image);
 });
 
 // Drag-and-drop with a full-window affordance.

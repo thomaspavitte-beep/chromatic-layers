@@ -1,4 +1,4 @@
-import { DEFAULT_K, layerOrder } from '@pipeline';
+import { DEFAULT_K, cleanupIslands, layerOrder, quantize } from '@pipeline';
 import type { PaletteColor, PipelineWorkerRequest, PipelineWorkerResponse } from '@pipeline';
 import { LayerStackScene } from './scene';
 import { makeLayerTexture } from './textures';
@@ -119,10 +119,22 @@ export class ChromaticLayersElement extends HTMLElement {
     const id = ++this.requestId;
 
     this.worker?.terminate();
-    this.worker = new Worker(new URL('../pipeline/worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    this.worker.onerror = (event) => this.emitError(event.message ?? 'worker error');
+    this.worker = undefined;
+    try {
+      this.worker = new Worker(new URL('../pipeline/worker.ts', import.meta.url), {
+        type: 'module',
+      });
+    } catch {
+      this.processOnMainThread(id);
+      return;
+    }
+    // Module workers can also fail asynchronously (blocked in some embedded webviews);
+    // fall back to the main thread so an image always appears.
+    this.worker.onerror = () => {
+      this.worker?.terminate();
+      this.worker = undefined;
+      if (id === this.requestId) this.processOnMainThread(id);
+    };
     this.worker.onmessage = (event: MessageEvent<PipelineWorkerResponse>) => {
       const message = event.data;
       if (message.id !== id) return; // stale request
@@ -139,6 +151,22 @@ export class ChromaticLayersElement extends HTMLElement {
     const pixels = data.slice().buffer;
     const request: PipelineWorkerRequest = { id, pixels, width, height, k: this.#k };
     this.worker.postMessage(request, [pixels]);
+  }
+
+  /** Synchronous fallback when workers are unavailable; blocks briefly but always renders. */
+  private processOnMainThread(id: number): void {
+    if (!this.sourcePixels) return;
+    const { data, width, height } = this.sourcePixels;
+    try {
+      const result = quantize({ data, width, height }, { k: this.#k }, (fraction) =>
+        this.dispatchEvent(new CustomEvent('cl-progress', { detail: { fraction } })),
+      );
+      cleanupIslands(result.assignment, width, height);
+      if (id !== this.requestId) return;
+      this.buildStack(result.palette, result.assignment, width, height);
+    } catch (error) {
+      this.emitError(error);
+    }
   }
 
   private buildStack(
