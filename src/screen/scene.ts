@@ -13,6 +13,19 @@ const BACKGROUND = 0x131313;
 const PANEL_DEPTH = 0.06;
 const PRINT_OFFSET = 0.002;
 
+// Explode spring: slightly underdamped for a lively, springy bloom (2·√110 ≈ 21 > 18).
+const SPRING_STIFFNESS = 110;
+const SPRING_DAMPING = 18;
+// Intro: hold flat briefly, then bloom, viewed from a 3/4 angle so the depth is visible.
+const INTRO_HOLD_MS = 400;
+const INTRO_AZIMUTH = 0.62;
+const INTRO_POLAR = 1.3;
+// Idle auto-orbit: after this much stillness, drift the azimuth through the front-on sweet spot.
+const IDLE_DELAY_MS = 2800;
+const IDLE_SPEED = 0.25; // oscillation rate (rad/s of phase)
+const IDLE_AMPLITUDE = 0.6; // ±34° swing around front-on
+const IDLE_EASE = 1.2; // how quickly the camera eases toward the idle target
+
 export interface LayerInput {
   /** Flat vector geometry for the layer's colour print (see makeLayerGeometry). */
   geometry: THREE.BufferGeometry;
@@ -45,6 +58,16 @@ export class LayerStackScene {
   private glass = true;
   private floor = new FloorProjection();
   private frameHandle = 0;
+  private clock = new THREE.Clock();
+  // Explode 0 = flat image, 1 = full separation; springs toward its target each frame.
+  private explode = 1;
+  private explodeVelocity = 0;
+  private explodeTarget = 1;
+  private bloomAtMs = 0; // intro hold-then-bloom release time
+  private lastInteractionMs = 0;
+  private idleEnabled = true;
+  private idlePhase = 0;
+  private wasIdle = false;
 
   constructor(canvas: HTMLCanvasElement, spacing = 0.4) {
     this.spacing = spacing;
@@ -66,12 +89,59 @@ export class LayerStackScene {
     this.scene.add(key);
     this.scene.add(this.floor.mesh);
 
+    // Any camera gesture (drag/wheel) pauses the idle auto-orbit.
+    const markInteraction = () => {
+      this.lastInteractionMs = performance.now();
+    };
+    this.controls.addEventListener('start', markInteraction);
+    canvas.addEventListener('pointerdown', markInteraction);
+    canvas.addEventListener('wheel', markInteraction, { passive: true });
+
     const animate = () => {
       this.frameHandle = requestAnimationFrame(animate);
+      const dt = Math.min(this.clock.getDelta(), 0.05);
+      this.updateExplode(dt);
+      this.updateIdleOrbit(dt);
       this.controls.update();
+      this.layoutPlanes(); // after controls so the anamorphic scale reads the final camera distance
       this.renderer.render(this.scene, this.camera);
     };
     animate();
+  }
+
+  /** Spring the current explode value toward its target (held flat during the intro beat). */
+  private updateExplode(dt: number): void {
+    if (performance.now() < this.bloomAtMs) return;
+    const displacement = this.explodeTarget - this.explode;
+    const accel = displacement * SPRING_STIFFNESS - this.explodeVelocity * SPRING_DAMPING;
+    this.explodeVelocity += accel * dt;
+    this.explode += this.explodeVelocity * dt;
+    if (this.explode < 0) {
+      this.explode = 0;
+      this.explodeVelocity = 0;
+    }
+  }
+
+  /** After a spell of no interaction, drift the azimuth so the piece resolves and dissolves. */
+  private updateIdleOrbit(dt: number): void {
+    const idle = this.idleEnabled && performance.now() - this.lastInteractionMs > IDLE_DELAY_MS;
+    if (!idle) {
+      this.wasIdle = false;
+      return;
+    }
+    if (!this.wasIdle) {
+      this.idlePhase = 0;
+      this.wasIdle = true;
+    }
+    this.idlePhase += dt;
+    const targetAzimuth = Math.sin(this.idlePhase * IDLE_SPEED) * IDLE_AMPLITUDE;
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const spherical = new THREE.Spherical().setFromVector3(offset);
+    const ease = 1 - Math.exp(-IDLE_EASE * dt);
+    const azimuth = spherical.theta + (targetAzimuth - spherical.theta) * ease;
+    // Ease the polar toward level too, so the swing passes through the true front-on sweet spot.
+    const polar = spherical.phi + (Math.PI / 2 - spherical.phi) * ease;
+    this.placeCamera(azimuth, polar, spherical.radius);
   }
 
   /** Replace the stack. `layers` come back-of-stack first (dark → light for luminance order). */
@@ -108,7 +178,26 @@ export class LayerStackScene {
     this.floor.setVisible(this.glass);
     this.applyTransparencyMode();
     this.layoutPlanes();
-    this.resetCamera();
+    // Camera is not touched here: playIntro() frames a fresh image; param-change rebuilds
+    // (k / smoothing / glass / spacing) preserve whatever view the user is on.
+  }
+
+  /** Target explode amount, 0 (flat image) → 1 (full separation). Springs there; pauses idle. */
+  setExplode(target: number): void {
+    this.explodeTarget = Math.min(1, Math.max(0, target));
+    this.lastInteractionMs = performance.now();
+  }
+
+  /** Play the load intro: hold flat, then bloom apart, viewed from a 3/4 angle. */
+  playIntro(): void {
+    this.explode = 0;
+    this.explodeVelocity = 0;
+    this.bloomAtMs = performance.now() + INTRO_HOLD_MS;
+    this.lastInteractionMs = performance.now(); // idle waits until after the bloom settles
+    this.wasIdle = false;
+    this.placeCamera(INTRO_AZIMUTH, INTRO_POLAR, this.sweetSpotZ());
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
   }
 
   setGlass(on: boolean): void {
@@ -124,7 +213,7 @@ export class LayerStackScene {
 
   setSpacing(spacing: number): void {
     this.spacing = spacing;
-    this.layoutPlanes();
+    this.lastInteractionMs = performance.now();
   }
 
   setAlphaHash(on: boolean): void {
@@ -135,15 +224,22 @@ export class LayerStackScene {
   /** Swing the camera around the stack, keeping the current distance. Angles in radians. */
   orbit(azimuth: number, polar = Math.PI / 2): void {
     const distance = this.camera.position.distanceTo(this.controls.target);
-    const spherical = new THREE.Spherical(distance, polar, azimuth);
-    this.camera.position.setFromSpherical(spherical).add(this.controls.target);
+    this.placeCamera(azimuth, polar, distance);
     this.controls.update();
+    this.lastInteractionMs = performance.now();
   }
 
   resetCamera(): void {
-    this.camera.position.set(0, 0, this.sweetSpotZ());
+    this.placeCamera(0, Math.PI / 2, this.sweetSpotZ());
     this.controls.target.set(0, 0, 0);
     this.controls.update();
+    this.lastInteractionMs = performance.now();
+  }
+
+  /** Position the camera on a sphere around the current target. Angles in radians. */
+  private placeCamera(azimuth: number, polar: number, distance: number): void {
+    const spherical = new THREE.Spherical(distance, polar, azimuth);
+    this.camera.position.setFromSpherical(spherical).add(this.controls.target);
   }
 
   resize(width: number, height: number): void {
@@ -196,14 +292,16 @@ export class LayerStackScene {
 
   private layoutPlanes(): void {
     const mid = (this.layers.length - 1) / 2;
-    const camZ = this.sweetSpotZ();
+    const effectiveSpacing = this.spacing * this.explode;
+    // Anamorphic reference = the camera's actual distance, so front-on registration is exact
+    // at any explode amount and holds even when the user dollies in/out.
+    const camDistance = Math.max(0.001, this.camera.position.distanceTo(this.controls.target));
     this.layers.forEach(({ group, print }, i) => {
-      const z = (i - mid) * this.spacing;
+      const z = (i - mid) * effectiveSpacing;
       group.position.z = z;
-      // The acrylic sheets stay identical in size (like real fabricated panels); only the
-      // colour print is anamorphically scaled — back prints grow, front prints shrink — so
-      // every print subtends the same angle from the sweet spot and registers front-on.
-      print.scale.setScalar((camZ - z) / camZ);
+      // Sheets stay identical in size; only the colour print scales — back prints grow, front
+      // prints shrink — so every print subtends the same angle and registers front-on.
+      print.scale.setScalar(Math.max(0.001, (camDistance - z) / camDistance));
     });
   }
 

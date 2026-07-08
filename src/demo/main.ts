@@ -4,6 +4,8 @@ import { DEFAULT_K } from '@pipeline';
 import sampleUrl from '../../samples/girl-with-a-pearl-earring.jpg';
 
 const stack = document.querySelector('chromatic-layers')!;
+const explodeInput = document.querySelector<HTMLInputElement>('#explode')!;
+const explodeOut = document.querySelector<HTMLOutputElement>('#explodeOut')!;
 const kInput = document.querySelector<HTMLInputElement>('#k')!;
 const kOut = document.querySelector<HTMLOutputElement>('#kOut')!;
 const spacingInput = document.querySelector<HTMLInputElement>('#spacing')!;
@@ -17,6 +19,8 @@ const fileInput = document.querySelector<HTMLInputElement>('#file')!;
 const status = document.querySelector<HTMLDivElement>('#status')!;
 const swatches = document.querySelector<HTMLDivElement>('#swatches')!;
 
+explodeInput.value = String(stack.explode);
+explodeOut.value = stack.explode.toFixed(2);
 kInput.value = String(DEFAULT_K);
 kOut.value = kInput.value;
 spacingInput.value = String(stack.spacing);
@@ -24,6 +28,10 @@ spacingOut.value = spacingInput.value;
 smoothingInput.value = String(stack.smoothing);
 smoothingOut.value = smoothingInput.value;
 
+explodeInput.addEventListener('input', () => {
+  explodeOut.value = Number(explodeInput.value).toFixed(2);
+  stack.explode = Number(explodeInput.value);
+});
 kInput.addEventListener('input', () => {
   kOut.value = kInput.value;
 });

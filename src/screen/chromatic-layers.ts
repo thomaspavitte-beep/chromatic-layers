@@ -52,12 +52,15 @@ export class ChromaticLayersElement extends HTMLElement {
   };
   /** Last traced regions, so toggling glass rebuilds geometry without re-tracing. */
   private lastRegions?: TracedRegion[][];
+  /** Set on a fresh image load so the next stack rebuild plays the bloom intro. */
+  private introPending = false;
 
   #k = DEFAULT_K;
   #spacing = 0.4;
   #alphaHash = false;
   #smoothing = DEFAULT_SMOOTHING_ITERATIONS;
   #glass = true;
+  #explode = 1;
 
   connectedCallback(): void {
     if (!this.shadowRoot) {
@@ -73,6 +76,7 @@ export class ChromaticLayersElement extends HTMLElement {
     this.scene = new LayerStackScene(this.canvas, this.#spacing);
     this.scene.setAlphaHash(this.#alphaHash);
     this.scene.setGlass(this.#glass);
+    this.scene.setExplode(this.#explode);
 
     this.resizeObserver = new ResizeObserver(() => {
       const { clientWidth, clientHeight } = this;
@@ -134,6 +138,16 @@ export class ChromaticLayersElement extends HTMLElement {
     this.buildStack(cached.palette, regions, cached.width, cached.height);
   }
 
+  /** Explode amount, 0 (flat image) → 1 (full separation). Springs to the target. */
+  get explode(): number {
+    return this.#explode;
+  }
+
+  set explode(value: number) {
+    this.#explode = value;
+    this.scene?.setExplode(value);
+  }
+
   /** Acrylic-glass look (extruded slabs, fresnel rim, reflection, floor pool) vs. flat. */
   get glass(): boolean {
     return this.#glass;
@@ -166,6 +180,7 @@ export class ChromaticLayersElement extends HTMLElement {
       const bitmap = await createImageBitmap(blob);
       this.sourcePixels = decodePixels(bitmap);
       bitmap.close();
+      this.introPending = true; // fresh image → bloom intro on the resulting rebuild
       this.process();
     } catch (error) {
       this.emitError(error);
@@ -266,6 +281,11 @@ export class ChromaticLayersElement extends HTMLElement {
       const { assignment } = this.lastQuantized;
       this.scene.setFloorProjection(makeCompositeTexture(palette, assignment, width, height));
     }
+    if (this.introPending) {
+      this.scene.playIntro(); // fresh image: hold flat, then bloom apart
+      this.introPending = false;
+    }
+    // Param-change rebuilds (k / smoothing / glass / spacing) preserve the current view.
     this.dispatchEvent(
       new CustomEvent<ChromaticLayersResult>('cl-result', {
         detail: { palette, order, width, height },
