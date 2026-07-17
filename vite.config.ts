@@ -2,7 +2,9 @@
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 
-export default defineConfig({
+// Served from a project subpath on GitHub Pages (/chromatic-layers/); root in dev.
+export default defineConfig(({ command }) => ({
+  base: command === 'build' ? '/chromatic-layers/' : '/',
   resolve: {
     alias: {
       '@pipeline': fileURLToPath(new URL('./src/pipeline/index.ts', import.meta.url)),
@@ -17,4 +19,4 @@ export default defineConfig({
     environment: 'node',
     passWithNoTests: true,
   },
-});
+}));

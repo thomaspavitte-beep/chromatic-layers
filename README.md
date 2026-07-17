@@ -4,6 +4,8 @@ An interactive Three.js experience that takes any image, quantizes it to a limit
 **OKLab** space, separates it into one layer per colour, and renders those layers as a stack of
 spaced, glass-like acrylic sheets in 3D.
 
+**▶ [Live demo](https://thomaspavitte-beep.github.io/chromatic-layers/)**
+
 The idea: **the image is only fully coherent viewed straight-on.** Head-on, the layers register
 into the picture; as the camera orbits, it dissolves into floating abstract shapes; swing back and
 it resolves again. The centrepiece is the collapse/expand moment — the flat image blooming apart
